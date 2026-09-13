@@ -1,0 +1,26 @@
+# Vivado generated directories
+.Xil/
+*.cache/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.gen/
+
+# Vivado generated logs, journals, databases and reports
+*.jou
+*.log
+*.pb
+*.wdb
+*.str
+*.dcp
+*.bit
+*.bin
+*.ltx
+
+# OS/editor temporary files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
