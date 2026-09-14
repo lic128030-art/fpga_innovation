@@ -50,8 +50,8 @@
 // ============================================================================
 
 module cpu_tb #(
-    parameter integer COREMARK_ITERATIONS = 10,
-    parameter integer COREMARK_MAX_CYCLES = 20000000
+    parameter integer COREMARK_ITERATIONS = 2000,
+    parameter integer COREMARK_MAX_CYCLES = 800000000
 ) ();
 
 reg clk;
@@ -358,15 +358,13 @@ task clear_mem;
 
     begin
 
-        // Instruction memory:
-        // 32768 words
-        for (i = 0; i < 32768; i = i + 1)
-            dut.icache_mem_inst_0.mem[i] = 32'h00000000;
+        // Instruction memory: 4096 lines x 128 bits = 64 KB.
+        for (i = 0; i < 4096; i = i + 1)
+            dut.icache_mem_inst_0.mem[i] = 128'b0;
 
-        // Data memory:
-        // 16384 words
-        for (i = 0; i < 16384; i = i + 1)
-            dut.dcache_mem_inst_0.mem[i] = 32'h00000000;
+        // Data memory: 4096 lines x 128 bits = 64 KB.
+        for (i = 0; i < 4096; i = i + 1)
+            dut.dcache_mem_inst_0.mem[i] = 128'b0;
 
     end
 endtask
@@ -484,16 +482,16 @@ task run_coremark;
 
         clear_mem();
         $readmemh(
-            "D:/15168/FPGAprogramme/2026fpgainnovation/coremark/build/imem.hex",
+            "imem.hex",
             dut.icache_mem_inst_0.mem
         );
         $readmemh(
-            "D:/15168/FPGAprogramme/2026fpgainnovation/coremark/build/dmem.hex",
+            "dmem.hex",
             dut.dcache_mem_inst_0.mem
         );
 
         coremark_uart_fd = $fopen(
-            "D:/15168/FPGAprogramme/2026fpgainnovation/coremark/build/coremark_output.txt",
+            "coremark_output.txt",
             "w"
         );
         if (coremark_uart_fd == 0) begin
@@ -503,10 +501,10 @@ task run_coremark;
         end
 
         $display(" imem[0..3] = %08x %08x %08x %08x",
-                 dut.icache_mem_inst_0.mem[0],
-                 dut.icache_mem_inst_0.mem[1],
-                 dut.icache_mem_inst_0.mem[2],
-                 dut.icache_mem_inst_0.mem[3]);
+                 dut.icache_mem_inst_0.mem[0][31:0],
+                 dut.icache_mem_inst_0.mem[0][63:32],
+                 dut.icache_mem_inst_0.mem[0][95:64],
+                 dut.icache_mem_inst_0.mem[0][127:96]);
 
         rst_n = 1'b1;
         coremark_active = 1'b1;
@@ -587,7 +585,7 @@ task write_instr;
     input [31:0] word;
 
     begin
-        dut.icache_mem_inst_0.mem[idx] = word;
+        dut.icache_mem_inst_0.mem[idx >> 2][(idx & 3)*32 +: 32] = word;
     end
 endtask
 
@@ -662,12 +660,12 @@ task peek_data_word;
     integer set_index;
     integer word_offset;
     reg [31:0] byte_address;
-    reg [21:0] address_tag;
+    reg [23:0] address_tag;
     begin
         byte_address = word_index << 2;
-        set_index = byte_address[9:4];
+        set_index = byte_address[7:4];
         word_offset = byte_address[3:2];
-        address_tag = byte_address[31:10];
+        address_tag = byte_address[31:8];
 
         if (dut.dcache_inst_0.valid0[set_index] &&
             dut.dcache_inst_0.tag0[set_index] == address_tag)
@@ -678,7 +676,8 @@ task peek_data_word;
             value = dut.dcache_inst_0.data1[set_index]
                     [word_offset*32 +: 32];
         else
-            value = dut.dcache_mem_inst_0.mem[word_index];
+            value = dut.dcache_mem_inst_0.mem[word_index >> 2]
+                    [(word_index & 3)*32 +: 32];
     end
 endtask
 
@@ -1843,7 +1842,7 @@ begin
     // ========================================================================
     $display("[130] Load-use stall counter");
     reset_cpu();
-    dut.dcache_mem_inst_0.mem[16] = 32'h0000002A;
+    dut.dcache_mem_inst_0.mem[4][31:0] = 32'h0000002A;
     write_instr(0, i_ins(12'd64, 5'd0, F3_ADD, 5'd1, OP_I));
     write_instr(1, i_ins(12'd0, 5'd1, F3_LW, 5'd2, OP_L));
     write_instr(2, i_ins(12'd1, 5'd2, F3_ADD, 5'd3, OP_I));
@@ -1859,10 +1858,10 @@ begin
     // ========================================================================
     $display("[131] Two-way cache and dirty writeback");
     reset_cpu();
-    cache_test_backend.mem[0]  = 32'h11111111;
-    cache_test_backend.mem[1]  = 32'h22222222;
-    cache_test_backend.mem[8]  = 32'hAAAAAAAA; // byte address 0x20
-    cache_test_backend.mem[16] = 32'hBBBBBBBB; // byte address 0x40
+    cache_test_backend.mem[0][31:0]  = 32'h11111111;
+    cache_test_backend.mem[0][63:32] = 32'h22222222;
+    cache_test_backend.mem[2][31:0]  = 32'hAAAAAAAA; // byte address 0x20
+    cache_test_backend.mem[4][31:0]  = 32'hBBBBBBBB; // byte address 0x40
     begin : cache_test_values
         reg [31:0] cache_data;
         cache_read_word(32'h00000000, cache_data);
@@ -1876,7 +1875,8 @@ begin
         check_value(131, "second way refill", cache_data, 32'hAAAAAAAA);
         cache_read_word(32'h00000040, cache_data);
         check_value(131, "conflict refill", cache_data, 32'hBBBBBBBB);
-        check_value(131, "dirty line writeback", cache_test_backend.mem[0], 32'hDEADBEEF);
+        check_value(131, "dirty line writeback",
+                    cache_test_backend.mem[0][31:0], 32'hDEADBEEF);
         cache_read_word(32'h00000000, cache_data);
         check_value(131, "reload written line", cache_data, 32'hDEADBEEF);
     end

@@ -25,7 +25,13 @@ module cache_0 #(
     reg valid0[0:SETS-1], valid1[0:SETS-1];
     reg dirty0[0:SETS-1], dirty1[0:SETS-1];
     reg lru[0:SETS-1];
+    // Payload arrays deliberately have no reset and are written in a separate
+    // clocked process. Their contents are ignored while valid=0, allowing
+    // Vivado to implement them as compact distributed RAM instead of a large
+    // bank of resettable registers and read multiplexers.
+    (* ram_style = "distributed" *)
     reg [TAG_W-1:0] tag0[0:SETS-1], tag1[0:SETS-1];
+    (* ram_style = "distributed" *)
     reg [LINE_WORDS*32-1:0] data0[0:SETS-1], data1[0:SETS-1];
     reg r_write;
     reg [31:0] r_addr, r_wdata;
@@ -39,20 +45,24 @@ module cache_0 #(
     wire live_hit0 = valid0[live_index] && tag0[live_index] == live_tag;
     wire live_hit1 = valid1[live_index] && tag1[live_index] == live_tag;
     wire live_hit = live_hit0 || live_hit1;
-    wire [LINE_WORDS*32-1:0] live_line = live_hit1 ? data1[live_index] : data0[live_index];
+    wire [INDEX_W-1:0] saved_index = r_addr[INDEX_W+OFFSET_W+1:OFFSET_W+2];
+    wire [INDEX_W-1:0] array_read_index =
+        (state == S_IDLE) ? live_index : saved_index;
+    wire [LINE_WORDS*32-1:0] way0_line = data0[array_read_index];
+    wire [LINE_WORDS*32-1:0] way1_line = data1[array_read_index];
+    wire [LINE_WORDS*32-1:0] live_line = live_hit1 ? way1_line : way0_line;
     wire [31:0] live_word = live_line[live_word_off*32 +: 32];
     wire live_victim = !valid0[live_index] ? 1'b0 :
                        (!valid1[live_index] ? 1'b1 : lru[live_index]);
     wire live_victim_dirty = live_victim ? dirty1[live_index] : dirty0[live_index];
     wire [TAG_W-1:0] live_victim_tag = live_victim ? tag1[live_index] : tag0[live_index];
     wire [LINE_WORDS*32-1:0] live_victim_line =
-        live_victim ? data1[live_index] : data0[live_index];
+        live_victim ? way1_line : way0_line;
 
-    wire [INDEX_W-1:0] saved_index = r_addr[INDEX_W+OFFSET_W+1:OFFSET_W+2];
     wire [OFFSET_W-1:0] saved_word_off = r_addr[OFFSET_W+1:2];
     wire [TAG_W-1:0] saved_tag = r_addr[31:INDEX_W+OFFSET_W+2];
     wire [LINE_WORDS*32-1:0] saved_line =
-        victim ? data1[saved_index] : data0[saved_index];
+        victim ? way1_line : way0_line;
     wire [31:0] saved_word = saved_line[saved_word_off*32 +: 32];
 
     assign req_ready = (state == S_IDLE);
@@ -69,28 +79,53 @@ module cache_0 #(
         end
     end
 
-    task merge_word;
-        input way;
-        input [INDEX_W-1:0] setno;
+    function [LINE_WORDS*32-1:0] merge_line;
+        input [LINE_WORDS*32-1:0] old_line;
         input [OFFSET_W-1:0] off;
         input [31:0] wd;
         input [3:0] st;
+        reg [LINE_WORDS*32-1:0] result;
         begin
-            if (!way) begin
-                if(st[0]) data0[setno][off*32 + 0 +: 8] <= wd[7:0];
-                if(st[1]) data0[setno][off*32 + 8 +: 8] <= wd[15:8];
-                if(st[2]) data0[setno][off*32 +16 +: 8] <= wd[23:16];
-                if(st[3]) data0[setno][off*32 +24 +: 8] <= wd[31:24];
-                dirty0[setno] <= 1'b1;
-            end else begin
-                if(st[0]) data1[setno][off*32 + 0 +: 8] <= wd[7:0];
-                if(st[1]) data1[setno][off*32 + 8 +: 8] <= wd[15:8];
-                if(st[2]) data1[setno][off*32 +16 +: 8] <= wd[23:16];
-                if(st[3]) data1[setno][off*32 +24 +: 8] <= wd[31:24];
-                dirty1[setno] <= 1'b1;
-            end
+            result = old_line;
+            if(st[0]) result[off*32 + 0 +: 8] = wd[7:0];
+            if(st[1]) result[off*32 + 8 +: 8] = wd[15:8];
+            if(st[2]) result[off*32 +16 +: 8] = wd[23:16];
+            if(st[3]) result[off*32 +24 +: 8] = wd[31:24];
+            merge_line = result;
         end
-    endtask
+    endfunction
+
+    // Cache payload write port. All cases are mutually exclusive because they
+    // are selected by the controller state, so each array has one write port.
+    always @(posedge clk) begin
+        if (state == S_IDLE && req_valid && live_hit && req_write) begin
+            if (live_hit1)
+                data1[live_index] <= merge_line(way1_line,
+                                                live_word_off,
+                                                req_wdata, req_wstrb);
+            else
+                data0[live_index] <= merge_line(way0_line,
+                                                live_word_off,
+                                                req_wdata, req_wstrb);
+        end else if (state == S_REFILL && mem_rsp_valid) begin
+            if (victim) begin
+                data1[saved_index] <= mem_rsp_rline;
+                tag1[saved_index] <= saved_tag;
+            end else begin
+                data0[saved_index] <= mem_rsp_rline;
+                tag0[saved_index] <= saved_tag;
+            end
+        end else if (state == S_REPLAY && r_write) begin
+            if (victim)
+                data1[saved_index] <= merge_line(way1_line,
+                                                 saved_word_off,
+                                                 r_wdata, r_wstrb);
+            else
+                data0[saved_index] <= merge_line(way0_line,
+                                                 saved_word_off,
+                                                 r_wdata, r_wstrb);
+        end
+    end
 
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
@@ -117,9 +152,12 @@ module cache_0 #(
                     mem_req_valid <= 1'b0;
                     if(req_valid) begin
                         if(live_hit) begin
-                            if(req_write)
-                                merge_word(live_hit1, live_index, live_word_off,
-                                           req_wdata, req_wstrb);
+                            if(req_write) begin
+                                if(live_hit1)
+                                    dirty1[live_index] <= 1'b1;
+                                else
+                                    dirty0[live_index] <= 1'b1;
+                            end
                             lru[live_index] <= live_hit0;
                         end else begin
                             r_write <= req_write;
@@ -149,13 +187,9 @@ module cache_0 #(
                         mem_req_valid <= 1'b0;
                     if(mem_rsp_valid) begin
                         if(!victim) begin
-                            data0[saved_index] <= mem_rsp_rline;
-                            tag0[saved_index] <= saved_tag;
                             valid0[saved_index] <= 1'b1;
                             dirty0[saved_index] <= 1'b0;
                         end else begin
-                            data1[saved_index] <= mem_rsp_rline;
-                            tag1[saved_index] <= saved_tag;
                             valid1[saved_index] <= 1'b1;
                             dirty1[saved_index] <= 1'b0;
                         end
@@ -163,9 +197,12 @@ module cache_0 #(
                     end
                 end
                 S_REPLAY: begin
-                    if(r_write)
-                        merge_word(victim, saved_index, saved_word_off,
-                                   r_wdata, r_wstrb);
+                    if(r_write) begin
+                        if(victim)
+                            dirty1[saved_index] <= 1'b1;
+                        else
+                            dirty0[saved_index] <= 1'b1;
+                    end
                     lru[saved_index] <= !victim;
                     state <= S_IDLE;
                 end

@@ -18,8 +18,11 @@ module branch_0 #(
 );
     localparam TAG_W = 32 - INDEX_W - 2;
     reg                  valid [0:ENTRIES-1];
+    (* ram_style = "distributed" *)
     reg [TAG_W-1:0]      tag   [0:ENTRIES-1];
+    (* ram_style = "distributed" *)
     reg [31:0]           target[0:ENTRIES-1];
+    (* ram_style = "distributed" *)
     reg [1:0]            counter[0:ENTRIES-1];
     integer i;
 
@@ -31,15 +34,24 @@ module branch_0 #(
 
     wire [INDEX_W-1:0] update_index = update_pc[INDEX_W+1:2];
     wire [TAG_W-1:0] update_tag = update_pc[31:INDEX_W+2];
+    wire update_hit = valid[update_index] &&
+                      (tag[update_index] == update_tag);
+
+    // Only the valid bits require reset. Payload arrays are intentionally
+    // written by a reset-free process so they infer distributed RAM.
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            // Only validity needs reset. Leaving payload RAM unreset both saves
-            // reset routing and allows Vivado to map the arrays more efficiently.
             for (i = 0; i < ENTRIES; i = i + 1)
                 valid[i] <= 1'b0;
-        end else if (update_valid) begin
-            if (valid[update_index] &&
-                (tag[update_index] == update_tag)) begin
+        end else if (update_valid && !update_hit &&
+                     (update_taken || update_unconditional)) begin
+            valid[update_index] <= 1'b1;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (update_valid) begin
+            if (update_hit) begin
                 target[update_index] <= update_target;
                 if (update_unconditional)
                     counter[update_index] <= 2'b11;
@@ -54,7 +66,6 @@ module branch_0 #(
                 // A branch that missed and resolved not-taken already follows
                 // the sequential fetch path, so it need not evict a useful BTB
                 // entry. Allocate only targets that have actually been taken.
-                valid[update_index]  <= 1'b1;
                 tag[update_index]    <= update_tag;
                 target[update_index] <= update_target;
                 counter[update_index] <= update_unconditional ? 2'b11 : 2'b10;

@@ -80,7 +80,7 @@ wire id_uses_rs2 = (id_opcode==7'b0110011) || (id_opcode==7'b0100011) ||
 
 // Cache instances and line-memory adapters. These adapters are simulation/
 // local-memory backends and can later be replaced by AXI burst masters.
-cache_0 #(.SETS(64), .INDEX_W(6), .LINE_WORDS(4), .OFFSET_W(2))
+cache_0 #(.SETS(32), .INDEX_W(5), .LINE_WORDS(4), .OFFSET_W(2))
 icache_inst_0 (
     .clk(clk), .rst_n(rst_n),
     .req_valid(i_cache_req_valid), .req_ready(i_cache_req_ready),
@@ -94,7 +94,8 @@ icache_inst_0 (
 );
 
 cache_mem_adapter #(.LINE_WORDS(4), .OFFSET_W(2),
-                    .MEM_WORDS(32768), .ADDR_W(15))
+                    .MEM_WORDS(16384), .ADDR_W(14),
+                    .INIT_FILE("imem.hex"))
 icache_mem_inst_0 (
     .clk(clk), .rst_n(rst_n), .req_valid(i_line_req_valid),
     .req_ready(i_line_req_ready), .req_write(i_line_req_write),
@@ -102,7 +103,7 @@ icache_mem_inst_0 (
     .rsp_valid(i_line_rsp_valid), .rsp_rline(i_line_rsp_rline)
 );
 
-cache_0 #(.SETS(64), .INDEX_W(6), .LINE_WORDS(4), .OFFSET_W(2))
+cache_0 #(.SETS(16), .INDEX_W(4), .LINE_WORDS(4), .OFFSET_W(2))
 dcache_inst_0 (
     .clk(clk), .rst_n(rst_n),
     .req_valid(d_cache_req_valid), .req_ready(d_cache_req_ready),
@@ -116,7 +117,8 @@ dcache_inst_0 (
 );
 
 cache_mem_adapter #(.LINE_WORDS(4), .OFFSET_W(2),
-                    .MEM_WORDS(16384), .ADDR_W(14))
+                    .MEM_WORDS(16384), .ADDR_W(14),
+                    .INIT_FILE("dmem.hex"))
 dcache_mem_inst_0 (
     .clk(clk), .rst_n(rst_n), .req_valid(d_line_req_valid),
     .req_ready(d_line_req_ready), .req_write(d_line_req_write),
