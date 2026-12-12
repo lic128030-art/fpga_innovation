@@ -193,3 +193,5 @@ CoreMark/MHz = 2000 * 1000000 / 667549810 = 2.99603
 - 集成GPIO、完整UART状态寄存器和应用模式选择按键。
 - 使用ILA分析CoreMark热点中的流水线、Cache miss和分支预测行为。
 - 完成严格RV32I合规测试，并分别报告基础指令集与乘法扩展配置。
+
+爱发电主页（创作者认证，工具尚未开售）：https://afdian.com/a/fpgahandoff
